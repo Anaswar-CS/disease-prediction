@@ -1,5 +1,4 @@
 heartbeat_data/
 *.zip
 *.exe
-*.pkl
 __pycache__/
