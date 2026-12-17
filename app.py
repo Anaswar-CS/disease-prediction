@@ -8,18 +8,6 @@ import matplotlib.patches as mpatches
 from PIL import Image
 
 # ══════════════════════════════════════════════════════════
-# Load Models
-# ══════════════════════════════════════════════════════════
-with open('model.pkl',   'rb') as f: diabetes_model  = pickle.load(f)
-with open('scaler.pkl',  'rb') as f: diabetes_scaler = pickle.load(f)
-with open('features.pkl','rb') as f: features        = pickle.load(f)
-
-ecg_ready = os.path.exists('ecg_model.pkl')
-if ecg_ready:
-    with open('ecg_model.pkl',  'rb') as f: ecg_model  = pickle.load(f)
-    with open('ecg_scaler.pkl', 'rb') as f: ecg_scaler = pickle.load(f)
-
-# ══════════════════════════════════════════════════════════
 # Page Config
 # ══════════════════════════════════════════════════════════
 st.set_page_config(
@@ -27,6 +15,50 @@ st.set_page_config(
     page_icon="🏥",
     layout="wide"
 )
+
+# ══════════════════════════════════════════════════════════
+# Load Models
+# ══════════════════════════════════════════════════════════
+@st.cache_resource
+def load_diabetes_assets():
+    try:
+        with open('model.pkl',   'rb') as f: model    = pickle.load(f)
+        with open('scaler.pkl',  'rb') as f: scaler   = pickle.load(f)
+        with open('features.pkl','rb') as f: feats    = pickle.load(f)
+        return model, scaler, feats
+    except Exception:
+        if not os.path.exists('diabetes_clean.csv'):
+            raise
+        from sklearn.model_selection import train_test_split
+        from sklearn.preprocessing import StandardScaler
+        from sklearn.ensemble import RandomForestClassifier
+
+        df = pd.read_csv('diabetes_clean.csv')
+        X = df.drop('Outcome', axis=1)
+        y = df['Outcome']
+        X_train, _, y_train, _ = train_test_split(
+            X, y, test_size=0.2, random_state=42, stratify=y
+        )
+        scaler = StandardScaler()
+        X_train_sc = scaler.fit_transform(X_train)
+        model = RandomForestClassifier(n_estimators=100, random_state=42)
+        model.fit(X_train_sc, y_train)
+        return model, scaler, X.columns.tolist()
+
+@st.cache_resource
+def load_ecg_assets():
+    if not (os.path.exists('ecg_model.pkl') and os.path.exists('ecg_scaler.pkl')):
+        return None, None, "missing"
+    try:
+        with open('ecg_model.pkl',  'rb') as f: model  = pickle.load(f)
+        with open('ecg_scaler.pkl', 'rb') as f: scaler = pickle.load(f)
+        return model, scaler, None
+    except Exception as exc:
+        return None, None, str(exc)
+
+diabetes_model, diabetes_scaler, features = load_diabetes_assets()
+ecg_model, ecg_scaler, ecg_load_error = load_ecg_assets()
+ecg_ready = ecg_model is not None and ecg_scaler is not None
 
 st.title("🏥 Medical AI Analyzer")
 st.markdown("AI-powered **Diabetes Risk** and **ECG Heart Analysis**")
@@ -190,7 +222,10 @@ with tab2:
     st.markdown("Upload an ECG image from a **hospital report or printout**")
 
     if not ecg_ready:
-        st.warning("⏳ ECG model not ready. Run `python train_ecg.py` first!")
+        if ecg_load_error and ecg_load_error != "missing":
+            st.error(f"⚠️ Failed to load ECG model (`{ecg_load_error}`). Ensure `scikit-learn==1.8.0` is installed or re-run `python train_ecg.py`.")
+        else:
+            st.warning("⏳ ECG model not ready. Run `python train_ecg.py` first!")
         st.stop()
 
     ECG_CLASSES = {
@@ -270,6 +305,7 @@ with tab2:
 
         plt.tight_layout()
         st.pyplot(fig)
+        plt.close(fig)
 
         # ── Analyze Features ──────────────────────────────
         features_ecg = analyze_ecg_features(signal)
